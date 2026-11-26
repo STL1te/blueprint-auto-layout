@@ -146,6 +146,10 @@ public:
 		: Config(InConfig)
 	{}
 
+	// The layout's state is pointers into its own infos: a copy would point at the original's.
+	FBlueprintAutoLayout(const FBlueprintAutoLayout&) = delete;
+	FBlueprintAutoLayout& operator=(const FBlueprintAutoLayout&) = delete;
+
 	/**
 	 * Layout all nodes in a graph
 	 */
@@ -178,11 +182,14 @@ public:
 	int32 LayoutGroupAndRouteGraph(UEdGraph* Graph, int32 StartX = 0, int32 StartY = 0);
 
 	/** Get layout info for debugging */
-	const TMap<UEdGraphNode*, FLayoutNodeInfo>& GetLayoutInfo() const { return NodeInfoMap; }
+	const TMap<UEdGraphNode*, FLayoutNodeInfo*>& GetLayoutInfo() const { return NodeInfoMap; }
 
 private:
 	FBlueprintLayoutConfig Config;
-	TMap<UEdGraphNode*, FLayoutNodeInfo> NodeInfoMap;
+	// The infos point at one another (Parent, ExecChildren, DataProviders, RootNodes...): each is held on its own, so that
+	// its address stays whatever is added after it. The map only finds them.
+	TArray<TUniquePtr<FLayoutNodeInfo>> NodeInfoStorage;
+	TMap<UEdGraphNode*, FLayoutNodeInfo*> NodeInfoMap;
 	TArray<FLayoutNodeInfo*> RootNodes;
 	TArray<FLayoutNodeInfo*> AllExecNodes;      // Only exec-flow nodes
 	TArray<FLayoutNodeInfo*> AllPureNodes;      // Only pure nodes

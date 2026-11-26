@@ -22,6 +22,7 @@ int32 FBlueprintAutoLayout::LayoutGraph(UEdGraph* Graph, int32 StartX, int32 Sta
 
 	// Clear previous state
 	NodeInfoMap.Empty();
+	NodeInfoStorage.Empty();
 	RootNodes.Empty();
 	AllExecNodes.Empty();
 	AllPureNodes.Empty();
@@ -103,6 +104,7 @@ int32 FBlueprintAutoLayout::LayoutSubtree(UEdGraph* Graph, const TArray<UEdGraph
 	}
 
 	NodeInfoMap.Empty();
+	NodeInfoStorage.Empty();
 	RootNodes.Empty();
 	AllExecNodes.Empty();
 	AllPureNodes.Empty();
@@ -225,7 +227,7 @@ void FBlueprintAutoLayout::BuildLayoutTree(UEdGraph* Graph, const TArray<UEdGrap
 	{
 		for (UEdGraphNode* Root : *SpecificRoots)
 		{
-			if (FLayoutNodeInfo* Info = NodeInfoMap.Find(Root))
+			if (FLayoutNodeInfo* Info = NodeInfoMap.FindRef(Root))
 			{
 				Info->bIsRootNode = true;
 				RootNodes.Add(Info);
@@ -237,7 +239,7 @@ void FBlueprintAutoLayout::BuildLayoutTree(UEdGraph* Graph, const TArray<UEdGrap
 		// Auto-detect roots: events and function entries
 		for (auto& Pair : NodeInfoMap)
 		{
-			FLayoutNodeInfo& Info = Pair.Value;
+			FLayoutNodeInfo& Info = *Pair.Value;
 			if (Info.Node->IsA<UK2Node_Event>() || Info.Node->IsA<UK2Node_FunctionEntry>())
 			{
 				Info.bIsRootNode = true;
@@ -250,7 +252,7 @@ void FBlueprintAutoLayout::BuildLayoutTree(UEdGraph* Graph, const TArray<UEdGrap
 		{
 			for (auto& Pair : NodeInfoMap)
 			{
-				FLayoutNodeInfo& Info = Pair.Value;
+				FLayoutNodeInfo& Info = *Pair.Value;
 				if (Info.bIsPureNode || Info.bIsKnot || Info.bIsComment) continue;
 
 				TArray<UEdGraphPin*> ExecInputs = GetExecInputPins(Info.Node);
@@ -302,14 +304,15 @@ void FBlueprintAutoLayout::BuildLayoutTree(UEdGraph* Graph, const TArray<UEdGrap
 
 FLayoutNodeInfo* FBlueprintAutoLayout::GetOrCreateNodeInfo(UEdGraphNode* Node)
 {
-	if (FLayoutNodeInfo* Existing = NodeInfoMap.Find(Node))
+	if (FLayoutNodeInfo* Existing = NodeInfoMap.FindRef(Node))
 	{
 		return Existing;
 	}
 
-	FLayoutNodeInfo& NewInfo = NodeInfoMap.Add(Node);
-	NewInfo.Node = Node;
-	return &NewInfo;
+	FLayoutNodeInfo* NewInfo = NodeInfoStorage.Add_GetRef(MakeUnique<FLayoutNodeInfo>()).Get();
+	NewInfo->Node = Node;
+	NodeInfoMap.Add(Node, NewInfo);
+	return NewInfo;
 }
 
 void FBlueprintAutoLayout::ClassifyNode(FLayoutNodeInfo* Info)
@@ -484,7 +487,7 @@ void FBlueprintAutoLayout::CollectPureProviders(FLayoutNodeInfo* ExecNode)
 
 			for (UEdGraphNode* SourceNode : Sources)
 			{
-				if (FLayoutNodeInfo* PureInfo = NodeInfoMap.Find(SourceNode))
+				if (FLayoutNodeInfo* PureInfo = NodeInfoMap.FindRef(SourceNode))
 				{
 					ExecNode->DataProviders.Add(PureInfo);
 				}
@@ -770,7 +773,7 @@ bool FBlueprintAutoLayout::AssignPositionsLayered(int32 StartX, int32 StartY)
 	TMap<UEdGraphNode*, int32> Vid;
 	for (auto& Pair : NodeInfoMap)
 	{
-		FLayoutNodeInfo& Info = Pair.Value;
+		FLayoutNodeInfo& Info = *Pair.Value;
 		if (!Info.Node || Info.bIsKnot || Info.bIsComment) continue;
 		Vid.Add(Info.Node, Verts.Num());
 		Verts.Add(&Info);
@@ -870,7 +873,7 @@ void FBlueprintAutoLayout::ApplyPositions()
 {
 	for (auto& Pair : NodeInfoMap)
 	{
-		FLayoutNodeInfo& Info = Pair.Value;
+		FLayoutNodeInfo& Info = *Pair.Value;
 		if (Info.Node && Info.bPositioned)
 		{
 			Info.Node->NodePosX = Info.LayoutX;
@@ -910,7 +913,7 @@ void FBlueprintAutoLayout::StraightenWires(bool bUnclamped)
 
 	for (auto& Pair : NodeInfoMap)
 	{
-		FLayoutNodeInfo& Info = Pair.Value;
+		FLayoutNodeInfo& Info = *Pair.Value;
 		UEdGraphNode* Node = Info.Node;
 		if (!Node || !Info.bPositioned || !Info.bIsPureNode)
 		{
@@ -1066,7 +1069,7 @@ void FBlueprintAutoLayout::AlignRootEventsToSuccessor()
 		int32 HiBound = TNumericLimits<int32>::Max();
 		for (auto& Pair : NodeInfoMap)
 		{
-			FLayoutNodeInfo& Other = Pair.Value;
+			FLayoutNodeInfo& Other = *Pair.Value;
 			if (Other.Node == Node || !Other.bPositioned || Other.bIsComment || !Other.Node) continue;
 			if (Other.Node->NodePosX != X) continue;                 // same column only
 			const int32 OTop = Other.Node->NodePosY;
@@ -1422,7 +1425,7 @@ void FBlueprintAutoLayout::WrapComments()
 
 			int32 W = Member->NodeWidth;
 			int32 H = Member->NodeHeight;
-			if (const FLayoutNodeInfo* Info = NodeInfoMap.Find(Member))
+			if (const FLayoutNodeInfo* Info = NodeInfoMap.FindRef(Member))
 			{
 				W = FMath::Max(W, Info->NodeWidth);
 				H = FMath::Max(H, Info->NodeHeight);
@@ -1519,7 +1522,7 @@ void FBlueprintAutoLayout::CreateGroupComments(UEdGraph* Graph)
 			if (!Member) continue;
 			int32 W = Member->NodeWidth;
 			int32 H = Member->NodeHeight;
-			if (const FLayoutNodeInfo* Info = NodeInfoMap.Find(Member))
+			if (const FLayoutNodeInfo* Info = NodeInfoMap.FindRef(Member))
 			{
 				W = FMath::Max(W, Info->NodeWidth);
 				H = FMath::Max(H, Info->NodeHeight);
@@ -1659,7 +1662,7 @@ bool FBlueprintAutoLayout::GetNodeRect(UEdGraphNode* Node, float& L, float& T, f
 
 	int32 W = Node->NodeWidth;
 	int32 H = Node->NodeHeight;
-	if (const FLayoutNodeInfo* Info = NodeInfoMap.Find(Node))
+	if (const FLayoutNodeInfo* Info = NodeInfoMap.FindRef(Node))
 	{
 		W = FMath::Max(W, Info->NodeWidth);
 		H = FMath::Max(H, Info->NodeHeight);
